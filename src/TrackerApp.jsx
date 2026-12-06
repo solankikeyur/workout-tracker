@@ -45,7 +45,10 @@ const e1rm = set => Number(set.weight || 0) * (1 + Number(set.reps || 0) / 30)
 
 export default function TrackerApp() {
   const [routines, setRoutines] = useState(() => JSON.parse(localStorage.getItem('rw-routines') || 'null') || starterRoutines)
-  const [sessions, setSessions] = useState(() => { const saved = JSON.parse(localStorage.getItem('rw-sessions') || 'null'); return saved?.length ? saved : demoSessions })
+  const [sessions, setSessions] = useState(() => {
+    const stored = localStorage.getItem('rw-sessions')
+    return stored === null ? demoSessions : JSON.parse(stored)
+  })
   const [tab, setTab] = useState('routines'); const [editor, setEditor] = useState(null); const [active, setActive] = useState(null); const [ready, setReady] = useState(false)
   useEffect(() => {
     if (!supabase) { setReady(true); return }
