@@ -1,0 +1,147 @@
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { AnimatePresence, motion } from 'framer-motion'
+import { BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Dumbbell, Flame, History, Play, Plus, Trash2, X } from 'lucide-react'
+import { supabase } from './supabase'
+import './tracker.css'
+import './polish.css'
+import './modal.css'
+import './history.css'
+import './theme.css'
+import './qa-fixes.css'
+import './demo.css'
+import './motion.css'
+import './framer-overrides.css'
+
+const starterRoutines = [
+  { id: 'push', name: 'Push', day: 'Monday', exercises: [{ id: 'bench', name: 'Barbell Bench Press', sets: 3, reps: 8, weight: 60 }, { id: 'incline', name: 'Incline Dumbbell Press', sets: 3, reps: 10, weight: 24 }, { id: 'press', name: 'Shoulder Press', sets: 3, reps: 10, weight: 20 }] },
+  { id: 'pull', name: 'Pull', day: 'Wednesday', exercises: [{ id: 'row', name: 'Barbell Row', sets: 3, reps: 8, weight: 50 }, { id: 'pulldown', name: 'Lat Pulldown', sets: 3, reps: 10, weight: 45 }] },
+]
+const daysAgo = days => { const date = new Date(); date.setDate(date.getDate() - days); date.setHours(18, 0, 0, 0); return date.toISOString() }
+const completedAfter = (days, minutes) => new Date(new Date(daysAgo(days)).getTime() + minutes * 60_000).toISOString()
+const demoSessions = [
+  { id: 'demo-push-1', routineId: 'push', name: 'Push', startedAt: daysAgo(6), completedAt: completedAfter(6, 52), notes: 'Felt smooth. Kept two reps in reserve on bench.', sets: [
+    { id: 'dp11', exerciseId: 'bench', exercise: 'Barbell Bench Press', set: 1, weight: 35, reps: 8, done: true }, { id: 'dp12', exerciseId: 'bench', exercise: 'Barbell Bench Press', set: 2, weight: 37.5, reps: 8, done: true }, { id: 'dp13', exerciseId: 'bench', exercise: 'Barbell Bench Press', set: 3, weight: 40, reps: 6, done: true },
+    { id: 'dp14', exerciseId: 'incline', exercise: 'Incline Dumbbell Press', set: 1, weight: 16, reps: 10, done: true }, { id: 'dp15', exerciseId: 'incline', exercise: 'Incline Dumbbell Press', set: 2, weight: 16, reps: 10, done: true }, { id: 'dp16', exerciseId: 'incline', exercise: 'Incline Dumbbell Press', set: 3, weight: 18, reps: 8, done: true },
+    { id: 'dp17', exerciseId: 'press', exercise: 'Shoulder Press', set: 1, weight: 14, reps: 10, done: true }, { id: 'dp18', exerciseId: 'press', exercise: 'Shoulder Press', set: 2, weight: 14, reps: 10, done: true }, { id: 'dp19', exerciseId: 'press', exercise: 'Shoulder Press', set: 3, weight: 16, reps: 8, done: true },
+  ] },
+  { id: 'demo-pull-1', routineId: 'pull', name: 'Pull', startedAt: daysAgo(5), completedAt: completedAfter(5, 46), notes: 'Good tempo on rows.', sets: [
+    { id: 'dl11', exerciseId: 'row', exercise: 'Barbell Row', set: 1, weight: 42.5, reps: 8, done: true }, { id: 'dl12', exerciseId: 'row', exercise: 'Barbell Row', set: 2, weight: 45, reps: 8, done: true }, { id: 'dl13', exerciseId: 'row', exercise: 'Barbell Row', set: 3, weight: 45, reps: 8, done: true },
+    { id: 'dl14', exerciseId: 'pulldown', exercise: 'Lat Pulldown', set: 1, weight: 38, reps: 10, done: true }, { id: 'dl15', exerciseId: 'pulldown', exercise: 'Lat Pulldown', set: 2, weight: 42, reps: 10, done: true }, { id: 'dl16', exerciseId: 'pulldown', exercise: 'Lat Pulldown', set: 3, weight: 42, reps: 9, done: true },
+  ] },
+  { id: 'demo-push-2', routineId: 'push', name: 'Push', startedAt: daysAgo(3), completedAt: completedAfter(3, 55), notes: 'Bench moved well. Added weight for the top set.', sets: [
+    { id: 'dp21', exerciseId: 'bench', exercise: 'Barbell Bench Press', set: 1, weight: 37.5, reps: 8, done: true }, { id: 'dp22', exerciseId: 'bench', exercise: 'Barbell Bench Press', set: 2, weight: 40, reps: 8, done: true }, { id: 'dp23', exerciseId: 'bench', exercise: 'Barbell Bench Press', set: 3, weight: 42.5, reps: 5, done: true },
+    { id: 'dp24', exerciseId: 'incline', exercise: 'Incline Dumbbell Press', set: 1, weight: 18, reps: 10, done: true }, { id: 'dp25', exerciseId: 'incline', exercise: 'Incline Dumbbell Press', set: 2, weight: 18, reps: 9, done: true }, { id: 'dp26', exerciseId: 'incline', exercise: 'Incline Dumbbell Press', set: 3, weight: 18, reps: 8, done: true },
+    { id: 'dp27', exerciseId: 'press', exercise: 'Shoulder Press', set: 1, weight: 16, reps: 10, done: true }, { id: 'dp28', exerciseId: 'press', exercise: 'Shoulder Press', set: 2, weight: 16, reps: 9, done: true }, { id: 'dp29', exerciseId: 'press', exercise: 'Shoulder Press', set: 3, weight: 16, reps: 8, done: true },
+  ] },
+  { id: 'demo-pull-2', routineId: 'pull', name: 'Pull', startedAt: daysAgo(1), completedAt: completedAfter(1, 49), notes: 'Strong session. Next time aim for 50 kg on rows.', sets: [
+    { id: 'dl21', exerciseId: 'row', exercise: 'Barbell Row', set: 1, weight: 45, reps: 8, done: true }, { id: 'dl22', exerciseId: 'row', exercise: 'Barbell Row', set: 2, weight: 47.5, reps: 8, done: true }, { id: 'dl23', exerciseId: 'row', exercise: 'Barbell Row', set: 3, weight: 47.5, reps: 7, done: true },
+    { id: 'dl24', exerciseId: 'pulldown', exercise: 'Lat Pulldown', set: 1, weight: 42, reps: 10, done: true }, { id: 'dl25', exerciseId: 'pulldown', exercise: 'Lat Pulldown', set: 2, weight: 45, reps: 9, done: true }, { id: 'dl26', exerciseId: 'pulldown', exercise: 'Lat Pulldown', set: 3, weight: 45, reps: 8, done: true },
+  ] },
+]
+const uid = () => crypto.randomUUID()
+const fmtDate = date => new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(date))
+const volume = session => session?.sets?.filter(s => s.done).reduce((total, s) => total + Number(s.weight || 0) * Number(s.reps || 0), 0) || 0
+const e1rm = set => Number(set.weight || 0) * (1 + Number(set.reps || 0) / 30)
+
+export default function TrackerApp() {
+  const [routines, setRoutines] = useState(() => JSON.parse(localStorage.getItem('rw-routines') || 'null') || starterRoutines)
+  const [sessions, setSessions] = useState(() => { const saved = JSON.parse(localStorage.getItem('rw-sessions') || 'null'); return saved?.length ? saved : demoSessions })
+  const [tab, setTab] = useState('routines'); const [editor, setEditor] = useState(null); const [active, setActive] = useState(null); const [ready, setReady] = useState(false)
+  useEffect(() => {
+    if (!supabase) { setReady(true); return }
+    supabase.auth.getSession().then(async ({ data }) => {
+      const session = data.session ?? (await supabase.auth.signInAnonymously()).data.session
+      if (session) { const { data: saved } = await supabase.from('app_state').select('routines,sessions').eq('user_id', session.user.id).maybeSingle(); if (saved?.routines?.length) setRoutines(saved.routines); if (saved?.sessions?.length) setSessions(saved.sessions) }
+      setReady(true)
+    })
+  }, [])
+  useEffect(() => { if (!ready) return; localStorage.setItem('rw-routines', JSON.stringify(routines)); localStorage.setItem('rw-sessions', JSON.stringify(sessions)); supabase?.from('app_state').upsert({ routines, sessions, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }) }, [routines, sessions, ready])
+  const saveRoutine = routine => { setRoutines(items => items.some(item => item.id === routine.id) ? items.map(item => item.id === routine.id ? routine : item) : [...items, routine]); setEditor(null) }
+  if (editor) return <RoutineEditor initial={editor === 'new' ? null : editor} onSave={saveRoutine} onClose={() => setEditor(null)}/>
+  if (active) return <LiveWorkout session={active} sessions={sessions} onSave={session => { setSessions(list => list.some(item => item.id === session.id) ? list.map(item => item.id === session.id ? session : item) : [session, ...list]); setActive(null) }} onClose={() => setActive(null)}/>
+  return <ConfirmGuard><Shell tab={tab} setTab={setTab} onLoadDemo={() => { setRoutines(starterRoutines); setSessions(demoSessions) }}>{tab === 'routines' && <Routines routines={routines} sessions={sessions} onStart={routine => setActive(makeSession(routine))} onEdit={setEditor} onDelete={id => setRoutines(items => items.filter(item => item.id !== id))}/>} {tab === 'history' && <SessionHistory sessions={sessions} onOpen={setActive} onDelete={id => setSessions(items => items.filter(item => item.id !== id))}/>} {tab === 'progress' && <Progress sessions={sessions}/>}</Shell></ConfirmGuard>
+}
+
+function ConfirmGuard({ children }) {
+  const [pending, setPending] = useState(null)
+  const bypass = useRef(false)
+  const intercept = event => {
+    if (bypass.current) return
+    const button = event.target.closest('button')
+    if (!button) return
+    const isDelete = button.classList.contains('danger')
+    const isClose = button.textContent.trim().toLowerCase().includes('close')
+    if (!isDelete && !isClose) return
+    event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation()
+    setPending({ button, title: isDelete ? 'Delete this workout?' : 'Discard workout?', message: isDelete ? 'This will permanently remove it from your tracker.' : 'Your unfinished workout will not be saved.', confirm: isDelete ? 'Delete' : 'Discard' })
+  }
+  useEffect(() => {
+    document.addEventListener('click', intercept, true)
+    return () => document.removeEventListener('click', intercept, true)
+  }, [])
+  const approve = () => {
+    const button = pending.button
+    setPending(null)
+    bypass.current = true
+    button.click()
+    bypass.current = false
+  }
+  return <div>{children}{pending && <div className="modal-scrim" role="presentation"><section className="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title"><div className="modal-icon"><Trash2 size={22}/></div><h2 id="confirm-title">{pending.title}</h2><p>{pending.message}</p><div><button className="modal-cancel" onClick={() => setPending(null)}>Keep it</button><button className="modal-delete" onClick={approve}>{pending.confirm}</button></div></section></div>}</div>
+}
+
+function Shell({ children, tab, setTab, onLoadDemo }) { const items = [['routines', CalendarDays, 'Routines'], ['history', History, 'History'], ['progress', BarChart3, 'Progress']]; return <div className="tracker"><header><div className="logo"><Dumbbell size={18}/> repwise</div><div className="header-actions"><button className="demo-button" onClick={onLoadDemo}>Load demo</button><span className="cloud">Personal tracker</span></div></header><main><AnimatePresence mode="wait" initial={false}><motion.div className="screen" key={tab} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}>{children}</motion.div></AnimatePresence></main><nav>{items.map(([id, Icon, label]) => <button className={tab === id ? 'active' : ''} onClick={() => setTab(id)} key={id}><Icon size={20}/><span>{label}</span></button>)}</nav></div> }
+
+function Routines({ routines, sessions, onStart, onEdit, onDelete }) { return <><div className="page-head"><div><p>YOUR PROGRAM</p><h1>Routines</h1><span>Build once. Log whenever.</span></div><button className="round" onClick={() => onEdit('new')}><Plus/></button></div><button className="create" onClick={() => onEdit('new')}><Plus size={18}/> Create routine</button><div className="stack">{routines.map(routine => <article className="routine-card" key={routine.id}><div className="routine-card__top"><div><small>{routine.day}</small><h2>{routine.name}</h2><p>{routine.exercises.length} exercises · {routine.exercises.reduce((sum, ex) => sum + Number(ex.sets), 0)} working sets</p></div><div className="card-actions"><button onClick={() => onEdit(routine)}>Edit</button><button className="danger" onClick={() => onDelete(routine.id)}><Trash2 size={16}/></button></div></div>{lastRoutineSession(sessions, routine.id) && <div className="last"><Clock3 size={14}/> Last: {fmtDate(lastRoutineSession(sessions, routine.id).completedAt)}</div>}<button className="primary" onClick={() => onStart(routine)}><Play size={17} fill="currentColor"/> Start workout</button></article>)}</div></> }
+
+function RoutineEditor({ initial, onSave, onClose }) { const [routine, setRoutine] = useState(() => initial ? structuredClone(initial) : { id: uid(), name: '', day: 'Any day', exercises: [{ id: uid(), name: '', sets: 3, reps: 8, weight: 0 }] }); const update = (index, key, value) => setRoutine(r => ({ ...r, exercises: r.exercises.map((exercise, i) => i === index ? { ...exercise, [key]: ['sets', 'reps', 'weight'].includes(key) ? Number(value) : value } : exercise) })); const valid = routine.name && routine.exercises.every(ex => ex.name); return <div className="form-page"><button className="back" onClick={onClose}><ChevronLeft/> Routines</button><h1>{initial ? 'Edit routine' : 'Create routine'}</h1><p>Set the plan you want to repeat each week.</p><label>ROUTINE NAME<input value={routine.name} placeholder="e.g. Upper Body" onChange={e => setRoutine(r => ({ ...r, name: e.target.value }))}/></label><label>DAY<select value={routine.day} onChange={e => setRoutine(r => ({ ...r, day: e.target.value }))}>{['Any day', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(day => <option key={day}>{day}</option>)}</select></label><h2>Exercises</h2>{routine.exercises.map((exercise, index) => <section className="exercise-form" key={exercise.id}><div><b>Exercise {index + 1}</b>{routine.exercises.length > 1 && <button className="danger plain" onClick={() => setRoutine(r => ({ ...r, exercises: r.exercises.filter((_, i) => i !== index) }))}><Trash2 size={17}/></button>}</div><input value={exercise.name} placeholder="Exercise name" onChange={e => update(index, 'name', e.target.value)}/><div className="fields"><label>SETS<input type="number" value={exercise.sets} onChange={e => update(index, 'sets', e.target.value)}/></label><label>REPS<input type="number" value={exercise.reps} onChange={e => update(index, 'reps', e.target.value)}/></label><label>KG<input type="number" value={exercise.weight} onChange={e => update(index, 'weight', e.target.value)}/></label></div></section>)}<button className="outline" onClick={() => setRoutine(r => ({ ...r, exercises: [...r.exercises, { id: uid(), name: '', sets: 3, reps: 8, weight: 0 }] }))}><Plus size={17}/> Add exercise</button><button disabled={!valid} className="create bottom" onClick={() => onSave(routine)}><Check size={18}/> Save routine</button></div> }
+
+function makeSession(routine) { return { id: uid(), routineId: routine.id, name: routine.name, startedAt: new Date().toISOString(), completedAt: null, notes: '', sets: routine.exercises.flatMap(exercise => Array.from({ length: exercise.sets }, (_, index) => ({ id: uid(), exerciseId: exercise.id, exercise: exercise.name, set: index + 1, weight: exercise.weight, reps: exercise.reps, done: false }))) } }
+
+function LiveWorkout({ session: initial, sessions, onSave, onClose }) { const [session, setSession] = useState(initial); const [seconds, setSeconds] = useState(() => Math.max(0, Math.round((Date.now() - new Date(initial.startedAt)) / 1000))); const [rest, setRest] = useState(0); useEffect(() => { const timer = setInterval(() => setSeconds(s => s + 1), 1000); return () => clearInterval(timer) }, []); useEffect(() => { if (!rest) return; const timer = setInterval(() => setRest(s => Math.max(0, s - 1)), 1000); return () => clearInterval(timer) }, [rest]); const grouped = [...new Map(session.sets.map(item => [item.exerciseId, item])).values()]; const updateSet = (id, field, value) => setSession(s => ({ ...s, sets: s.sets.map(set => set.id === id ? { ...set, [field]: field === 'done' ? !set.done : Number(value) } : set) })); const complete = id => { updateSet(id, 'done'); setRest(90) }; const done = session.sets.filter(set => set.done).length; return <div className="live"><div className="live-head"><CloseWorkout onDiscard={onClose}/><div><small>WORKOUT IN PROGRESS</small><h1>{session.name}</h1><p>{fmtTime(seconds)} · {done}/{session.sets.length} sets</p></div>{rest > 0 && <div className="rest"><b>{fmtTime(rest)}</b><span>REST</span><button onClick={() => setRest(0)}>Skip</button></div>}</div>{grouped.map(ex => <ExerciseLogger key={ex.exerciseId} exercise={ex} session={session} history={sessions} update={updateSet} complete={complete} setSession={setSession}/>) }<label className="notes">SESSION NOTES<textarea value={session.notes} placeholder="How did it feel?" onChange={e => setSession(s => ({ ...s, notes: e.target.value }))}/></label><button className="create bottom" onClick={() => onSave({ ...session, completedAt: new Date().toISOString() })}><Check size={18}/> Finish & save workout</button></div> }
+
+function CloseWorkout({ onDiscard }) {
+  const [open, setOpen] = useState(false)
+  const dismiss = () => setOpen(false)
+  return <><button className="back exit-workout" onClick={() => setOpen(true)}><X/> Exit</button>{createPortal(<AnimatePresence>{open && <motion.div className="modal-scrim" role="presentation" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}><motion.section className="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="discard-title" initial={{ opacity: 0, y: 22, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 16, scale: 0.98 }} transition={{ type: 'spring', stiffness: 360, damping: 28 }}><div className="modal-icon"><X size={22}/></div><h2 id="discard-title">Discard workout?</h2><p>Your unfinished workout and any changes made in it will not be saved.</p><div><button className="modal-cancel" onClick={dismiss}>Keep working</button><button className="modal-delete" onClick={onDiscard}>Discard</button></div></motion.section></motion.div>}</AnimatePresence>, document.body)}</>
+}
+
+function ExerciseLogger({ exercise, session, history, update, complete, setSession }) { const sets = session.sets.filter(item => item.exerciseId === exercise.exerciseId); const previous = previousFor(history, exercise.exerciseId); return <section className="logger"><h2>{exercise.exercise}</h2>{previous && <p className="previous">Previous: <b>{previous.weight} kg × {previous.reps}</b></p>}<div className="set-grid headings"><span>SET</span><span>KG</span><span>REPS</span><span/></div>{sets.map(set => <div className={`set-grid ${set.done ? 'complete' : ''}`} key={set.id}><span>{set.set}</span><input type="number" value={set.weight} onChange={e => update(set.id, 'weight', e.target.value)}/><input type="number" value={set.reps} onChange={e => update(set.id, 'reps', e.target.value)}/><button onClick={() => complete(set.id)}>{set.done && <Check size={18}/>}</button></div>)}<div className="logger-actions"><button onClick={() => setSession(s => ({ ...s, sets: [...s.sets, { ...sets.at(-1), id: uid(), set: sets.length + 1, done: false }] }))}><Plus size={15}/> Add set</button><button className="danger" onClick={() => sets.length > 1 && setSession(s => ({ ...s, sets: s.sets.filter(item => item.id !== sets.at(-1).id) }))}><Trash2 size={15}/> Remove last</button></div></section> }
+
+function SessionHistory({ sessions, onDelete }) {
+  const [viewing, setViewing] = useState(null)
+  if (viewing) return <HistoryDetail session={viewing} onBack={() => setViewing(null)} />
+  return <><div className="page-head"><div><p>PAST TRAINING</p><h1>History</h1><span>{sessions.length} completed workout{sessions.length === 1 ? '' : 's'}</span></div></div>{sessions.length === 0 ? <Empty icon={<History/>} title="No workouts yet" text="Finish your first workout and it will appear here."/> : <div className="stack">{sessions.map(session => <article className="history-card" key={session.id}><button className="history-open" onClick={() => setViewing(session)}><small>{fmtDate(session.completedAt || session.startedAt)}</small><h2>{session.name}</h2><p>{session.sets.filter(set => set.done).length} sets · {Math.round(volume(session)).toLocaleString()} kg volume</p><ChevronRight size={21}/></button><button aria-label={`Delete ${session.name}`} className="danger plain" onClick={() => onDelete(session.id)}><Trash2 size={18}/></button></article>)}</div>}</>
+}
+
+function HistoryDetail({ session, onBack }) {
+  const exercises = [...new Map(session.sets.map(set => [set.exerciseId, set.exercise])).entries()]
+  return <div className="history-detail"><button className="back" onClick={onBack}><ChevronLeft/> History</button><p>COMPLETED {fmtDate(session.completedAt || session.startedAt).toUpperCase()}</p><h1>{session.name}</h1><span>{fmtTime(Math.max(0, Math.round((new Date(session.completedAt || session.startedAt) - new Date(session.startedAt)) / 1000)))} · {Math.round(volume(session)).toLocaleString()} kg volume</span>{exercises.map(([exerciseId, exercise]) => <section className="history-exercise" key={exerciseId}><h2>{exercise}</h2><div className="history-set-head"><span>SET</span><span>KG</span><span>REPS</span><span>STATUS</span></div>{session.sets.filter(set => set.exerciseId === exerciseId).map(set => <div className="history-set" key={set.id}><span>{set.set}</span><span>{set.weight}</span><span>{set.reps}</span><span className={set.done ? 'logged' : 'skipped'}>{set.done ? 'Done' : 'Skipped'}</span></div>)}</section>)}{session.notes && <section className="history-note"><small>SESSION NOTES</small><p>{session.notes}</p></section>}</div>
+}
+
+function Progress({ sessions }) {
+  const complete = sessions.filter(session => session.completedAt)
+  const allSets = complete.flatMap(session => session.sets.filter(set => set.done))
+  const records = Object.values(allSets.reduce((acc, set) => (!acc[set.exercise] || e1rm(set) > e1rm(acc[set.exercise]) ? { ...acc, [set.exercise]: set } : acc), {}))
+  const weekly = lastSevenDays(complete)
+  const weekKeys = new Set(weekly.map(day => day.key))
+  const weekWorkouts = complete.filter(session => weekKeys.has(new Date(session.completedAt).toDateString())).length
+  const weekVolume = weekly.reduce((sum, day) => sum + day.volume, 0)
+  const max = Math.max(...weekly.map(day => day.volume), 1)
+  return <><div className="page-head"><div><p>YOUR PROGRESS</p><h1>Keep building.</h1><span>Clear numbers for your current training week.</span></div></div><div className="stats"><Stat title="WORKOUTS THIS WEEK" value={weekWorkouts}/><Stat title="VOLUME THIS WEEK" value={formatVolume(weekVolume)}/><Stat title="CURRENT STREAK" value={`${streak(complete)} days`} icon={<Flame size={18}/>}/></div><section className="chart"><h2>Training volume</h2><p>Completed weight lifted in the last 7 days (kg)</p><div className="bars">{weekly.map(day => <div key={day.key}><span style={{ height: `${Math.max(5, day.volume / max * 100)}%` }}/><small>{day.label}</small></div>)}</div></section><section className="progress-section"><h2>Personal records</h2>{records.length === 0 ? <Empty icon={<Dumbbell/>} title="Your PRs will show here" text="Log completed sets to begin tracking."/> : records.map(record => <div className="record" key={record.exercise}><span>{record.exercise}</span><b>{record.weight} kg × {record.reps}</b><small>Estimated 1RM: {Math.round(e1rm(record))} kg</small></div>)}</section><section className="progress-section"><h2>Exercise history</h2>{records.map(record => <div className="record" key={`${record.exercise}-history`}><span>{record.exercise}</span><small>{allSets.filter(set => set.exercise === record.exercise).length} completed sets logged</small></div>)}</section></>
+}
+
+function Stat({ title, value, icon }) { return <article className="stat-card">{icon}<small>{title}</small><b>{value}</b></article> }
+function Empty({ icon, title, text }) { return <div className="empty">{icon}<h2>{title}</h2><p>{text}</p></div> }
+function lastRoutineSession(sessions, routineId) { return sessions.find(session => session.routineId === routineId && session.completedAt) }
+function previousFor(sessions, exerciseId) {
+  const matchingSets = sessions
+    .filter(session => session.completedAt)
+    .flatMap(session => session.sets.filter(set => set.exerciseId === exerciseId && set.done))
+  if (!matchingSets.length) return null
+  return matchingSets.reduce((best, set) => Number(set.weight) > Number(best.weight) || (Number(set.weight) === Number(best.weight) && Number(set.reps) > Number(best.reps)) ? set : best)
+}
+function fmtTime(seconds) { return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}` }
+function formatVolume(kg) { return kg >= 1000 ? `${(kg / 1000).toFixed(1)}k kg` : `${Math.round(kg).toLocaleString()} kg` }
+function streak(sessions) { const days = new Set(sessions.filter(s => s.completedAt).map(s => new Date(s.completedAt).toDateString())); let count = 0; const date = new Date(); while (days.has(date.toDateString())) { count += 1; date.setDate(date.getDate() - 1) } return count }
+function lastSevenDays(sessions) { return Array.from({ length: 7 }, (_, i) => { const date = new Date(); date.setDate(date.getDate() - (6 - i)); return { key: date.toDateString(), label: date.toLocaleDateString(undefined, { weekday: 'narrow' }), volume: sessions.filter(s => new Date(s.completedAt).toDateString() === date.toDateString()).reduce((sum, s) => sum + volume(s), 0) } }) }

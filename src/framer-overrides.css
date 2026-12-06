@@ -1,0 +1,2 @@
+/* Framer owns screen and modal lifecycle motion; avoid competing keyframes. */
+.screen{animation:none}
