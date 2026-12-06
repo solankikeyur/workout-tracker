@@ -1,3 +1,4 @@
 /* QA pass: keep live-workout context visible without covering exercise data. */
 .live-head{position:static;margin:0 0 18px;padding:0 0 14px;background:transparent;backdrop-filter:none}.live .bottom{position:static;margin-top:18px}.live{padding-bottom:38px}.modal-scrim{z-index:100}.confirm-modal{color:#172033}
 .set-grid:not(.complete) button:empty::after{content:'✓';color:#9aaca0;font-size:16px;font-weight:800}.set-grid:not(.complete) button:hover:empty::after{color:#2563eb}
+.history-delete{border:0;background:transparent;color:#dc4c5b;padding:6px;cursor:pointer;border-radius:8px}.history-delete:hover{background:#fff1f2}
