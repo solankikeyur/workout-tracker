@@ -64,27 +64,54 @@ export default function TrackerApp() {
     const catalog = JSON.parse(localStorage.getItem('rw-exercises') || 'null') || starterExercises
     return mapSessionExercises(stored === null ? demoSessions : JSON.parse(stored), catalog)
   })
-  const [tab, setTab] = useState('routines'); const [editor, setEditor] = useState(null); const [backupOpen, setBackupOpen] = useState(false); const [active, setActive] = useState(null); const [draft, setDraft] = useState(() => JSON.parse(localStorage.getItem('rw-active-workout') || 'null')); const [ready, setReady] = useState(false)
-  useEffect(() => {
-    if (!supabase) { setReady(true); return }
-    supabase.auth.getSession().then(async ({ data }) => {
-      const session = data.session ?? (await supabase.auth.signInAnonymously()).data.session
-      if (session) { const { data: saved } = await supabase.from('app_state').select('routines,sessions,exercises,active_workout').eq('user_id', session.user.id).maybeSingle(); const catalog = saved?.exercises?.length ? saved.exercises : exercises; if (saved?.exercises?.length) setExercises(catalog); if (saved?.routines?.length) setRoutines(mapRoutineExercises(saved.routines, catalog)); if (saved?.sessions?.length) setSessions(mapSessionExercises(saved.sessions, catalog)); if (!draft && saved?.active_workout) { setDraft(saved.active_workout); localStorage.setItem('rw-active-workout', JSON.stringify(saved.active_workout)) } }
-      setReady(true)
-    })
+  const [tab, setTab] = useState('routines'); const [editor, setEditor] = useState(null); const [backupOpen, setBackupOpen] = useState(false); const [active, setActive] = useState(null); const [draft, setDraft] = useState(() => JSON.parse(localStorage.getItem('rw-active-workout') || 'null')); const [ready, setReady] = useState(false); const [cloudState, setCloudState] = useState({ status: 'checking', message: 'Checking cloud backup…' })
+  const applyCloudState = useCallback(saved => {
+    const catalog = saved.exercises || []
+    setExercises(catalog)
+    setRoutines(mapRoutineExercises(saved.routines || [], catalog))
+    setSessions(mapSessionExercises(saved.sessions || [], catalog))
+    setDraft(saved.active_workout || null)
+    if (saved.active_workout) localStorage.setItem('rw-active-workout', JSON.stringify(saved.active_workout)); else localStorage.removeItem('rw-active-workout')
   }, [])
+  const getCloudSession = useCallback(async () => {
+    if (!supabase) throw new Error('Supabase is not configured in this app yet.')
+    const { data: { session: existing } } = await supabase.auth.getSession()
+    if (existing) return existing
+    const result = await supabase.auth.signInAnonymously()
+    if (result.error || !result.data.session) throw new Error('Enable Anonymous sign-ins in Supabase Authentication → Providers, then try again.')
+    return result.data.session
+  }, [])
+  const restoreFromSupabase = useCallback(async () => {
+    const session = await getCloudSession()
+    const { data: saved, error } = await supabase.from('app_state').select('routines,sessions,exercises,active_workout,updated_at').eq('user_id', session.user.id).maybeSingle()
+    if (error) throw error
+    if (!saved) throw new Error('No cloud backup exists for this device yet. Back up local data first.')
+    applyCloudState(saved)
+    setCloudState({ status: 'synced', message: `Loaded from Supabase${saved.updated_at ? ` · ${new Date(saved.updated_at).toLocaleString()}` : ''}` })
+    return { routines: saved.routines?.length || 0, workouts: saved.sessions?.length || 0, exercises: saved.exercises?.length || 0 }
+  }, [applyCloudState, getCloudSession])
+  useEffect(() => {
+    if (!supabase) { setCloudState({ status: 'local', message: 'Cloud is not configured' }); setReady(true); return }
+    let cancelled = false
+    const hydrate = async () => {
+      try {
+        const session = await getCloudSession()
+        const { data: saved, error } = await supabase.from('app_state').select('routines,sessions,exercises,active_workout,updated_at').eq('user_id', session.user.id).maybeSingle()
+        if (error) throw error
+        if (!cancelled && saved) { applyCloudState(saved); setCloudState({ status: 'synced', message: `Loaded from Supabase${saved.updated_at ? ` · ${new Date(saved.updated_at).toLocaleString()}` : ''}` }) }
+        if (!cancelled && !saved) setCloudState({ status: 'local', message: 'No cloud backup yet — showing this device’s local data' })
+      } catch (error) { if (!cancelled) setCloudState({ status: 'error', message: error.message || 'Could not reach Supabase' }) } finally { if (!cancelled) setReady(true) }
+    }
+    hydrate()
+    return () => { cancelled = true }
+  }, [applyCloudState, getCloudSession])
   useEffect(() => { if (!ready) return; localStorage.setItem('rw-exercises', JSON.stringify(exercises)); localStorage.setItem('rw-routines', JSON.stringify(routines)); localStorage.setItem('rw-sessions', JSON.stringify(sessions)); supabase?.from('app_state').upsert({ exercises, routines, sessions, active_workout: draft, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }) }, [exercises, routines, sessions, draft, ready])
   useEffect(() => { if (!ready || !supabase || !exercises.length) return; supabase.from('exercises').upsert(exercises.map(exercise => ({ id: exercise.id, name: exercise.name, normalized_name: normalizedName(exercise.name), muscle_group: exercise.muscleGroup, is_custom: exercise.custom })), { onConflict: 'user_id,id' }) }, [exercises, ready])
   const saveRoutine = routine => { setRoutines(items => items.some(item => item.id === routine.id) ? items.map(item => item.id === routine.id ? routine : item) : [...items, routine]); setEditor(null) }
   const createCustomExercise = name => { const cleanName = name.trim(); const existing = exercises.find(item => normalizedName(item.name) === normalizedName(cleanName)); if (existing) return existing; const exercise = { id: uid(), name: cleanName, muscleGroup: 'Custom', custom: true }; setExercises(items => [...items, exercise]); return exercise }
   const backupToSupabase = async () => {
     if (!supabase) throw new Error('Supabase is not configured in this app yet.')
-    let { data: { session } } = await supabase.auth.getSession()
-    if (!session) {
-      const result = await supabase.auth.signInAnonymously()
-      if (result.error) throw new Error('Enable Anonymous sign-ins in Supabase Authentication → Providers, then try again.')
-      session = result.data.session
-    }
+    const session = await getCloudSession()
     const state = { user_id: session.user.id, exercises, routines, sessions, active_workout: draft, updated_at: new Date().toISOString() }
     const { error: stateError } = await supabase.from('app_state').upsert(state, { onConflict: 'user_id' })
     if (stateError) throw stateError
@@ -92,6 +119,7 @@ export default function TrackerApp() {
       const { error: catalogError } = await supabase.from('exercises').upsert(exercises.map(exercise => ({ user_id: session.user.id, id: exercise.id, name: exercise.name, normalized_name: normalizedName(exercise.name), muscle_group: exercise.muscleGroup, is_custom: exercise.custom })), { onConflict: 'user_id,id' })
       if (catalogError) throw catalogError
     }
+    setCloudState({ status: 'synced', message: `Backed up to Supabase · ${new Date().toLocaleString()}` })
     return { routines: routines.length, workouts: sessions.length, exercises: exercises.length, hasDraft: Boolean(draft) }
   }
   const persistDraft = useCallback(workout => { setDraft(workout); localStorage.setItem('rw-active-workout', JSON.stringify(workout)) }, [])
@@ -99,7 +127,7 @@ export default function TrackerApp() {
   const discardDraft = () => { setDraft(null); setActive(null); localStorage.removeItem('rw-active-workout') }
   const finishWorkout = workout => { setSessions(list => list.some(item => item.id === workout.id) ? list.map(item => item.id === workout.id ? workout : item) : [workout, ...list]); discardDraft() }
   if (editor) return <RoutineEditor initial={editor === 'new' ? null : editor} exercises={exercises} onCreateExercise={createCustomExercise} onSave={saveRoutine} onClose={() => setEditor(null)}/>
-  if (backupOpen) return <CloudBackup routines={routines} sessions={sessions} exercises={exercises} draft={draft} onBack={() => setBackupOpen(false)} onBackup={backupToSupabase}/>
+  if (backupOpen) return <CloudBackup routines={routines} sessions={sessions} exercises={exercises} draft={draft} cloudState={cloudState} onBack={() => setBackupOpen(false)} onBackup={backupToSupabase} onRestore={restoreFromSupabase}/>
   if (active) return <LiveWorkout session={active} sessions={sessions} onSave={finishWorkout} onDraftChange={persistDraft} onClose={discardDraft}/>
   return <ConfirmGuard><Shell tab={tab} setTab={setTab} onOpenBackup={() => setBackupOpen(true)}>{tab === 'routines' && <Routines routines={routines} sessions={sessions} draft={draft} onResume={() => setActive(draft)} onStart={startWorkout} onEdit={setEditor} onDelete={id => setRoutines(items => items.filter(item => item.id !== id))}/>} {tab === 'history' && <SessionHistory sessions={sessions} onOpen={setActive} onDelete={id => setSessions(items => items.filter(item => item.id !== id))}/>} {tab === 'progress' && <Progress sessions={sessions}/>}</Shell></ConfirmGuard>
 }
@@ -133,7 +161,7 @@ function ConfirmGuard({ children }) {
 
 function Shell({ children, tab, setTab, onOpenBackup }) { const items = [['routines', CalendarDays, 'Routines'], ['history', History, 'History'], ['progress', BarChart3, 'Progress']]; return <div className="tracker"><header><div className="logo"><Dumbbell size={18}/> repwise</div><button className="cloud" onClick={onOpenBackup}><CloudUpload size={15}/> Back up</button></header><main><AnimatePresence mode="wait" initial={false}><motion.div className="screen" key={tab} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}>{children}</motion.div></AnimatePresence></main><nav>{items.map(([id, Icon, label]) => <button className={tab === id ? 'active' : ''} onClick={() => setTab(id)} key={id}><Icon size={20}/><span>{label}</span></button>)}</nav></div> }
 
-function CloudBackup({ routines, sessions, exercises, draft, onBack, onBackup }) {
+function CloudBackup({ routines, sessions, exercises, draft, cloudState, onBack, onBackup, onRestore }) {
   const [confirming, setConfirming] = useState(false)
   const [status, setStatus] = useState('idle')
   const [error, setError] = useState('')
@@ -142,7 +170,8 @@ function CloudBackup({ routines, sessions, exercises, draft, onBack, onBackup })
     setStatus('saving'); setError('')
     try { setResult(await onBackup()); setStatus('done') } catch (reason) { setError(reason.message || 'Your backup could not be completed.'); setStatus('error') }
   }
-  return <div className="backup-page"><button className="back" onClick={onBack}><ChevronLeft/> Back</button><div className="backup-hero"><div className="backup-icon"><CloudUpload size={28}/></div><p>DEVICE BACKUP</p><h1>Copy your local data to Supabase.</h1><span>Your workouts stay on this phone while a cloud copy is created.</span></div><section className="backup-summary"><div><Database size={18}/><span><b>{routines.length}</b> routines</span></div><div><History size={18}/><span><b>{sessions.length}</b> completed workouts</span></div><div><Dumbbell size={18}/><span><b>{exercises.length}</b> exercises</span></div>{draft && <div><Clock3 size={18}/><span><b>1</b> active workout</span></div>}</section>{status === 'done' ? <section className="backup-success"><ShieldCheck size={24}/><div><b>Backup complete</b><p>{result.workouts} workouts and {result.exercises} exercises were copied to Supabase. Your phone data was not removed.</p></div></section> : <><section className="backup-note"><b>Before you continue</b><p>This copies this device’s local data to your Supabase record and replaces any cloud copy for this anonymous device. Nothing is deleted from your phone.</p><p>Anonymous access is device-specific. For true recovery on another phone or after clearing browser data, the app will need a personal sign-in or recovery-code feature.</p></section>{confirming ? <section className="backup-confirm"><b>Ready to create the cloud backup?</b><p>Check that you have run the Supabase migration and enabled Anonymous sign-ins.</p><div><button className="modal-cancel" onClick={() => setConfirming(false)}>Not yet</button><button className="create" disabled={status === 'saving'} onClick={runBackup}>{status === 'saving' ? 'Backing up…' : 'Back up now'}</button></div>{error && <p className="backup-error">{error}</p>}</section> : <button className="create bottom" onClick={() => setConfirming(true)}><CloudUpload size={18}/> Back up local data</button>}</>}</div>
+  const reload = async () => { setStatus('restoring'); setError(''); try { setResult(await onRestore()); setStatus('restored') } catch (reason) { setError(reason.message || 'Could not load your cloud backup.'); setStatus('error') } }
+  return <div className="backup-page"><button className="back" onClick={onBack}><ChevronLeft/> Back</button><div className="backup-hero"><div className="backup-icon"><CloudUpload size={28}/></div><p>DEVICE BACKUP</p><h1>Copy your local data to Supabase.</h1><span>Your workouts stay on this phone while a cloud copy is created.</span></div><section className={`cloud-status ${cloudState.status}`}><ShieldCheck size={18}/><div><b>{cloudState.status === 'synced' ? 'Supabase connected' : cloudState.status === 'checking' ? 'Checking cloud connection' : 'Using local data'}</b><span>{cloudState.message}</span></div></section><section className="backup-summary"><div><Database size={18}/><span><b>{routines.length}</b> routines</span></div><div><History size={18}/><span><b>{sessions.length}</b> completed workouts</span></div><div><Dumbbell size={18}/><span><b>{exercises.length}</b> exercises</span></div>{draft && <div><Clock3 size={18}/><span><b>1</b> active workout</span></div>}</section>{status === 'done' || status === 'restored' ? <section className="backup-success"><ShieldCheck size={24}/><div><b>{status === 'done' ? 'Backup complete' : 'Loaded from Supabase'}</b><p>{result.workouts} workouts and {result.exercises} exercises {status === 'done' ? 'were copied to Supabase. Your phone data was not removed.' : 'were restored from the cloud record for this device.'}</p></div></section> : <><section className="backup-note"><b>Before you continue</b><p>This copies this device’s local data to your Supabase record and replaces any cloud copy for this anonymous device. Nothing is deleted from your phone.</p><p>Anonymous access is device-specific. For true recovery on another phone or after clearing browser data, the app will need a personal sign-in or recovery-code feature.</p></section><button className="outline reload-cloud" disabled={status === 'restoring'} onClick={reload}><Database size={17}/>{status === 'restoring' ? 'Loading cloud backup…' : 'Reload from Supabase'}</button>{confirming ? <section className="backup-confirm"><b>Ready to create the cloud backup?</b><p>Check that you have run the Supabase migration and enabled Anonymous sign-ins.</p><div><button className="modal-cancel" onClick={() => setConfirming(false)}>Not yet</button><button className="create" disabled={status === 'saving'} onClick={runBackup}>{status === 'saving' ? 'Backing up…' : 'Back up now'}</button></div>{error && <p className="backup-error">{error}</p>}</section> : <button className="create bottom" onClick={() => setConfirming(true)}><CloudUpload size={18}/> Back up local data</button>}{status === 'error' && !confirming && <p className="backup-error">{error}</p>}</>}</div>
 }
 
 function Routines({ routines, sessions, draft, onResume, onStart, onEdit, onDelete }) {
