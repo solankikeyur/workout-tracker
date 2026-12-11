@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Dumbbell, Flame, History, Play, Plus, Trash2, X } from 'lucide-react'
@@ -11,6 +11,7 @@ import './theme.css'
 import './qa-fixes.css'
 import './motion.css'
 import './framer-overrides.css'
+import './rest-timer.css'
 
 const starterRoutines = [
   { id: 'push', name: 'Push', day: 'Monday', exercises: [{ id: 'bench', name: 'Barbell Bench Press', sets: 3, reps: 8, weight: 60 }, { id: 'incline', name: 'Incline Dumbbell Press', sets: 3, reps: 10, weight: 24 }, { id: 'press', name: 'Shoulder Press', sets: 3, reps: 10, weight: 20 }] },
@@ -49,7 +50,7 @@ export default function TrackerApp() {
     const stored = localStorage.getItem('rw-sessions')
     return stored === null ? demoSessions : JSON.parse(stored)
   })
-  const [tab, setTab] = useState('routines'); const [editor, setEditor] = useState(null); const [active, setActive] = useState(null); const [ready, setReady] = useState(false)
+  const [tab, setTab] = useState('routines'); const [editor, setEditor] = useState(null); const [active, setActive] = useState(null); const [draft, setDraft] = useState(() => JSON.parse(localStorage.getItem('rw-active-workout') || 'null')); const [ready, setReady] = useState(false)
   useEffect(() => {
     if (!supabase) { setReady(true); return }
     supabase.auth.getSession().then(async ({ data }) => {
@@ -60,9 +61,13 @@ export default function TrackerApp() {
   }, [])
   useEffect(() => { if (!ready) return; localStorage.setItem('rw-routines', JSON.stringify(routines)); localStorage.setItem('rw-sessions', JSON.stringify(sessions)); supabase?.from('app_state').upsert({ routines, sessions, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }) }, [routines, sessions, ready])
   const saveRoutine = routine => { setRoutines(items => items.some(item => item.id === routine.id) ? items.map(item => item.id === routine.id ? routine : item) : [...items, routine]); setEditor(null) }
+  const persistDraft = useCallback(workout => { setDraft(workout); localStorage.setItem('rw-active-workout', JSON.stringify(workout)) }, [])
+  const startWorkout = routine => { const workout = makeSession(routine); persistDraft(workout); setActive(workout) }
+  const discardDraft = () => { setDraft(null); setActive(null); localStorage.removeItem('rw-active-workout') }
+  const finishWorkout = workout => { setSessions(list => list.some(item => item.id === workout.id) ? list.map(item => item.id === workout.id ? workout : item) : [workout, ...list]); discardDraft() }
   if (editor) return <RoutineEditor initial={editor === 'new' ? null : editor} onSave={saveRoutine} onClose={() => setEditor(null)}/>
-  if (active) return <LiveWorkout session={active} sessions={sessions} onSave={session => { setSessions(list => list.some(item => item.id === session.id) ? list.map(item => item.id === session.id ? session : item) : [session, ...list]); setActive(null) }} onClose={() => setActive(null)}/>
-  return <ConfirmGuard><Shell tab={tab} setTab={setTab}>{tab === 'routines' && <Routines routines={routines} sessions={sessions} onStart={routine => setActive(makeSession(routine))} onEdit={setEditor} onDelete={id => setRoutines(items => items.filter(item => item.id !== id))}/>} {tab === 'history' && <SessionHistory sessions={sessions} onOpen={setActive} onDelete={id => setSessions(items => items.filter(item => item.id !== id))}/>} {tab === 'progress' && <Progress sessions={sessions}/>}</Shell></ConfirmGuard>
+  if (active) return <LiveWorkout session={active} sessions={sessions} onSave={finishWorkout} onDraftChange={persistDraft} onClose={discardDraft}/>
+  return <ConfirmGuard><Shell tab={tab} setTab={setTab}>{tab === 'routines' && <Routines routines={routines} sessions={sessions} draft={draft} onResume={() => setActive(draft)} onStart={startWorkout} onEdit={setEditor} onDelete={id => setRoutines(items => items.filter(item => item.id !== id))}/>} {tab === 'history' && <SessionHistory sessions={sessions} onOpen={setActive} onDelete={id => setSessions(items => items.filter(item => item.id !== id))}/>} {tab === 'progress' && <Progress sessions={sessions}/>}</Shell></ConfirmGuard>
 }
 
 function ConfirmGuard({ children }) {
@@ -94,13 +99,41 @@ function ConfirmGuard({ children }) {
 
 function Shell({ children, tab, setTab }) { const items = [['routines', CalendarDays, 'Routines'], ['history', History, 'History'], ['progress', BarChart3, 'Progress']]; return <div className="tracker"><header><div className="logo"><Dumbbell size={18}/> repwise</div><span className="cloud">Personal tracker</span></header><main><AnimatePresence mode="wait" initial={false}><motion.div className="screen" key={tab} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}>{children}</motion.div></AnimatePresence></main><nav>{items.map(([id, Icon, label]) => <button className={tab === id ? 'active' : ''} onClick={() => setTab(id)} key={id}><Icon size={20}/><span>{label}</span></button>)}</nav></div> }
 
-function Routines({ routines, sessions, onStart, onEdit, onDelete }) { return <><div className="page-head"><div><p>YOUR PROGRAM</p><h1>Routines</h1><span>Build once. Log whenever.</span></div><button className="round" onClick={() => onEdit('new')}><Plus/></button></div><button className="create" onClick={() => onEdit('new')}><Plus size={18}/> Create routine</button><div className="stack">{routines.map(routine => <article className="routine-card" key={routine.id}><div className="routine-card__top"><div><small>{routine.day}</small><h2>{routine.name}</h2><p>{routine.exercises.length} exercises · {routine.exercises.reduce((sum, ex) => sum + Number(ex.sets), 0)} working sets</p></div><div className="card-actions"><button onClick={() => onEdit(routine)}>Edit</button><button className="danger" onClick={() => onDelete(routine.id)}><Trash2 size={16}/></button></div></div>{lastRoutineSession(sessions, routine.id) && <div className="last"><Clock3 size={14}/> Last: {fmtDate(lastRoutineSession(sessions, routine.id).completedAt)}</div>}<button className="primary" onClick={() => onStart(routine)}><Play size={17} fill="currentColor"/> Start workout</button></article>)}</div></> }
+function Routines({ routines, sessions, draft, onResume, onStart, onEdit, onDelete }) {
+  return <><div className="page-head"><div><p>YOUR PROGRAM</p><h1>Routines</h1><span>Build once. Log whenever.</span></div><button className="round" onClick={() => onEdit('new')}><Plus/></button></div>{draft && <section className="resume-card"><div><small>WORKOUT IN PROGRESS</small><h2>{draft.name}</h2><p>{draft.sets.filter(set => set.done).length}/{draft.sets.length} sets completed · Started {fmtDate(draft.startedAt)}</p></div><button className="resume-button" onClick={onResume}><Play size={17} fill="currentColor"/> Resume workout</button></section>}<button className="create" onClick={() => onEdit('new')}><Plus size={18}/> Create routine</button><div className="stack">{routines.map(routine => <article className="routine-card" key={routine.id}><div className="routine-card__top"><div><small>{routine.day}</small><h2>{routine.name}</h2><p>{routine.exercises.length} exercises · {routine.exercises.reduce((sum, ex) => sum + Number(ex.sets), 0)} working sets</p></div><div className="card-actions"><button onClick={() => onEdit(routine)}>Edit</button><button className="danger" onClick={() => onDelete(routine.id)}><Trash2 size={16}/></button></div></div>{lastRoutineSession(sessions, routine.id) && <div className="last"><Clock3 size={14}/> Last: {fmtDate(lastRoutineSession(sessions, routine.id).completedAt)}</div>}<button className="primary" onClick={() => onStart(routine)}><Play size={17} fill="currentColor"/> Start workout</button></article>)}</div></>
+}
 
 function RoutineEditor({ initial, onSave, onClose }) { const [routine, setRoutine] = useState(() => initial ? structuredClone(initial) : { id: uid(), name: '', day: 'Any day', exercises: [{ id: uid(), name: '', sets: 3, reps: 8, weight: 0 }] }); const update = (index, key, value) => setRoutine(r => ({ ...r, exercises: r.exercises.map((exercise, i) => i === index ? { ...exercise, [key]: ['sets', 'reps', 'weight'].includes(key) ? Number(value) : value } : exercise) })); const valid = routine.name && routine.exercises.every(ex => ex.name); return <div className="form-page"><button className="back" onClick={onClose}><ChevronLeft/> Routines</button><h1>{initial ? 'Edit routine' : 'Create routine'}</h1><p>Set the plan you want to repeat each week.</p><label>ROUTINE NAME<input value={routine.name} placeholder="e.g. Upper Body" onChange={e => setRoutine(r => ({ ...r, name: e.target.value }))}/></label><label>DAY<select value={routine.day} onChange={e => setRoutine(r => ({ ...r, day: e.target.value }))}>{['Any day', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(day => <option key={day}>{day}</option>)}</select></label><h2>Exercises</h2>{routine.exercises.map((exercise, index) => <section className="exercise-form" key={exercise.id}><div><b>Exercise {index + 1}</b>{routine.exercises.length > 1 && <button className="danger plain" onClick={() => setRoutine(r => ({ ...r, exercises: r.exercises.filter((_, i) => i !== index) }))}><Trash2 size={17}/></button>}</div><input value={exercise.name} placeholder="Exercise name" onChange={e => update(index, 'name', e.target.value)}/><div className="fields"><label>SETS<input type="number" value={exercise.sets} onChange={e => update(index, 'sets', e.target.value)}/></label><label>REPS<input type="number" value={exercise.reps} onChange={e => update(index, 'reps', e.target.value)}/></label><label>KG<input type="number" value={exercise.weight} onChange={e => update(index, 'weight', e.target.value)}/></label></div></section>)}<button className="outline" onClick={() => setRoutine(r => ({ ...r, exercises: [...r.exercises, { id: uid(), name: '', sets: 3, reps: 8, weight: 0 }] }))}><Plus size={17}/> Add exercise</button><button disabled={!valid} className="create bottom" onClick={() => onSave(routine)}><Check size={18}/> Save routine</button></div> }
 
 function makeSession(routine) { return { id: uid(), routineId: routine.id, name: routine.name, startedAt: new Date().toISOString(), completedAt: null, notes: '', sets: routine.exercises.flatMap(exercise => Array.from({ length: exercise.sets }, (_, index) => ({ id: uid(), exerciseId: exercise.id, exercise: exercise.name, set: index + 1, weight: exercise.weight, reps: exercise.reps, done: false }))) } }
 
-function LiveWorkout({ session: initial, sessions, onSave, onClose }) { const [session, setSession] = useState(initial); const [seconds, setSeconds] = useState(() => Math.max(0, Math.round((Date.now() - new Date(initial.startedAt)) / 1000))); const [rest, setRest] = useState(0); useEffect(() => { const timer = setInterval(() => setSeconds(s => s + 1), 1000); return () => clearInterval(timer) }, []); useEffect(() => { if (!rest) return; const timer = setInterval(() => setRest(s => Math.max(0, s - 1)), 1000); return () => clearInterval(timer) }, [rest]); const grouped = [...new Map(session.sets.map(item => [item.exerciseId, item])).values()]; const updateSet = (id, field, value) => setSession(s => ({ ...s, sets: s.sets.map(set => set.id === id ? { ...set, [field]: field === 'done' ? !set.done : Number(value) } : set) })); const complete = id => { updateSet(id, 'done'); setRest(90) }; const done = session.sets.filter(set => set.done).length; return <div className="live"><div className="live-head"><CloseWorkout onDiscard={onClose}/><div><small>WORKOUT IN PROGRESS</small><h1>{session.name}</h1><p>{fmtTime(seconds)} · {done}/{session.sets.length} sets</p></div>{rest > 0 && <div className="rest"><b>{fmtTime(rest)}</b><span>REST</span><button onClick={() => setRest(0)}>Skip</button></div>}</div>{grouped.map(ex => <ExerciseLogger key={ex.exerciseId} exercise={ex} session={session} history={sessions} update={updateSet} complete={complete} setSession={setSession}/>) }<label className="notes">SESSION NOTES<textarea value={session.notes} placeholder="How did it feel?" onChange={e => setSession(s => ({ ...s, notes: e.target.value }))}/></label><button className="create bottom" onClick={() => onSave({ ...session, completedAt: new Date().toISOString() })}><Check size={18}/> Finish & save workout</button></div> }
+function LiveWorkout({ session: initial, sessions, onSave, onDraftChange, onClose }) {
+  const [session, setSession] = useState(initial)
+  const [now, setNow] = useState(Date.now())
+  const [restEndsAt, setRestEndsAt] = useState(initial.restEndsAt || null)
+  const audioContext = useRef(null)
+  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 500); return () => window.clearInterval(timer) }, [])
+  useEffect(() => { onDraftChange({ ...session, restEndsAt }) }, [session, restEndsAt, onDraftChange])
+  useEffect(() => {
+    if (!restEndsAt || now < restEndsAt) return
+    setRestEndsAt(null)
+    navigator.vibrate?.([180, 80, 180])
+    const context = audioContext.current
+    if (context) { const oscillator = context.createOscillator(); const gain = context.createGain(); oscillator.frequency.setValueAtTime(880, context.currentTime); gain.gain.setValueAtTime(0.06, context.currentTime); gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.55); oscillator.connect(gain).connect(context.destination); oscillator.start(); oscillator.stop(context.currentTime + 0.55) }
+  }, [now, restEndsAt])
+  const elapsed = Math.max(0, Math.round((now - new Date(session.startedAt).getTime()) / 1000))
+  const restRemaining = restEndsAt ? Math.max(0, Math.ceil((restEndsAt - now) / 1000)) : 0
+  const prepareSound = () => { const AudioContext = window.AudioContext || window.webkitAudioContext; if (!AudioContext) return; audioContext.current ??= new AudioContext(); audioContext.current.resume?.() }
+  const updateSet = (id, field, value) => setSession(current => ({ ...current, sets: current.sets.map(set => set.id === id ? { ...set, [field]: field === 'done' ? !set.done : Number(value) } : set) }))
+  const complete = id => { prepareSound(); updateSet(id, 'done'); setRestEndsAt(Date.now() + 90_000) }
+  const grouped = [...new Map(session.sets.map(item => [item.exerciseId, item])).values()]
+  const done = session.sets.filter(set => set.done).length
+  return <div className="live"><div className="live-head"><CloseWorkout onDiscard={onClose}/><div><small>WORKOUT IN PROGRESS</small><h1>{session.name}</h1><p>{fmtTime(elapsed)} · {done}/{session.sets.length} sets</p></div></div>{restRemaining > 0 && <FloatingRestTimer seconds={restRemaining} onSkip={() => setRestEndsAt(null)} onAdd={() => setRestEndsAt(current => Math.max(current || Date.now(), Date.now()) + 30_000)}/>} {grouped.map(exercise => <ExerciseLogger key={exercise.exerciseId} exercise={exercise} session={session} history={sessions} update={updateSet} complete={complete} setSession={setSession}/>) }<label className="notes">SESSION NOTES<textarea value={session.notes} placeholder="How did it feel?" onChange={event => setSession(current => ({ ...current, notes: event.target.value }))}/></label><button className="create bottom" onClick={() => onSave({ ...session, restEndsAt: null, completedAt: new Date().toISOString() })}><Check size={18}/> Finish & save workout</button></div>
+}
+
+function FloatingRestTimer({ seconds, onSkip, onAdd }) {
+  return <motion.aside className="floating-rest" initial={{ opacity: 0, y: 18, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 18, scale: 0.96 }}><div><small>REST TIMER</small><b>{fmtTime(seconds)}</b></div><button className="rest-add" onClick={onAdd}>+30s</button><button className="rest-skip" onClick={onSkip}>Skip</button></motion.aside>
+}
 
 function CloseWorkout({ onDiscard }) {
   const [open, setOpen] = useState(false)
