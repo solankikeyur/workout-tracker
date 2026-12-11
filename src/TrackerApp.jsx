@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Dumbbell, Flame, History, Play, Plus, Trash2, X } from 'lucide-react'
+import { BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, CloudUpload, Database, Dumbbell, Flame, History, Play, Plus, ShieldCheck, Trash2, X } from 'lucide-react'
 import { supabase } from './supabase'
 import './tracker.css'
 import './polish.css'
@@ -12,10 +12,18 @@ import './qa-fixes.css'
 import './motion.css'
 import './framer-overrides.css'
 import './rest-timer.css'
+import './exercise-catalog.css'
 
 const starterRoutines = [
   { id: 'push', name: 'Push', day: 'Monday', exercises: [{ id: 'bench', name: 'Barbell Bench Press', sets: 3, reps: 8, weight: 60 }, { id: 'incline', name: 'Incline Dumbbell Press', sets: 3, reps: 10, weight: 24 }, { id: 'press', name: 'Shoulder Press', sets: 3, reps: 10, weight: 20 }] },
   { id: 'pull', name: 'Pull', day: 'Wednesday', exercises: [{ id: 'row', name: 'Barbell Row', sets: 3, reps: 8, weight: 50 }, { id: 'pulldown', name: 'Lat Pulldown', sets: 3, reps: 10, weight: 45 }] },
+]
+const starterExercises = [
+  { id: 'bench', name: 'Barbell Bench Press', muscleGroup: 'Chest', custom: false },
+  { id: 'incline', name: 'Incline Dumbbell Press', muscleGroup: 'Chest', custom: false },
+  { id: 'press', name: 'Shoulder Press', muscleGroup: 'Shoulders', custom: false },
+  { id: 'row', name: 'Barbell Row', muscleGroup: 'Back', custom: false },
+  { id: 'pulldown', name: 'Lat Pulldown', muscleGroup: 'Back', custom: false },
 ]
 const daysAgo = days => { const date = new Date(); date.setDate(date.getDate() - days); date.setHours(18, 0, 0, 0); return date.toISOString() }
 const completedAfter = (days, minutes) => new Date(new Date(daysAgo(days)).getTime() + minutes * 60_000).toISOString()
@@ -40,34 +48,60 @@ const demoSessions = [
   ] },
 ]
 const uid = () => crypto.randomUUID()
+const normalizedName = value => value.trim().toLowerCase().replace(/\s+/g, ' ')
+const exerciseIdFor = (exercise, catalog) => exercise.exerciseId || catalog.find(item => normalizedName(item.name) === normalizedName(exercise.name || exercise.exercise || ''))?.id || exercise.id
+const mapRoutineExercises = (routines, catalog) => routines.map(routine => ({ ...routine, exercises: routine.exercises.map(exercise => ({ ...exercise, exerciseId: exerciseIdFor(exercise, catalog) })) }))
+const mapSessionExercises = (sessions, catalog) => sessions.map(session => ({ ...session, sets: session.sets.map(set => ({ ...set, exerciseId: exerciseIdFor(set, catalog) })) }))
 const fmtDate = date => new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(date))
 const volume = session => session?.sets?.filter(s => s.done).reduce((total, s) => total + Number(s.weight || 0) * Number(s.reps || 0), 0) || 0
 const e1rm = set => Number(set.weight || 0) * (1 + Number(set.reps || 0) / 30)
 
 export default function TrackerApp() {
-  const [routines, setRoutines] = useState(() => JSON.parse(localStorage.getItem('rw-routines') || 'null') || starterRoutines)
+  const [exercises, setExercises] = useState(() => JSON.parse(localStorage.getItem('rw-exercises') || 'null') || starterExercises)
+  const [routines, setRoutines] = useState(() => mapRoutineExercises(JSON.parse(localStorage.getItem('rw-routines') || 'null') || starterRoutines, JSON.parse(localStorage.getItem('rw-exercises') || 'null') || starterExercises))
   const [sessions, setSessions] = useState(() => {
     const stored = localStorage.getItem('rw-sessions')
-    return stored === null ? demoSessions : JSON.parse(stored)
+    const catalog = JSON.parse(localStorage.getItem('rw-exercises') || 'null') || starterExercises
+    return mapSessionExercises(stored === null ? demoSessions : JSON.parse(stored), catalog)
   })
-  const [tab, setTab] = useState('routines'); const [editor, setEditor] = useState(null); const [active, setActive] = useState(null); const [draft, setDraft] = useState(() => JSON.parse(localStorage.getItem('rw-active-workout') || 'null')); const [ready, setReady] = useState(false)
+  const [tab, setTab] = useState('routines'); const [editor, setEditor] = useState(null); const [backupOpen, setBackupOpen] = useState(false); const [active, setActive] = useState(null); const [draft, setDraft] = useState(() => JSON.parse(localStorage.getItem('rw-active-workout') || 'null')); const [ready, setReady] = useState(false)
   useEffect(() => {
     if (!supabase) { setReady(true); return }
     supabase.auth.getSession().then(async ({ data }) => {
       const session = data.session ?? (await supabase.auth.signInAnonymously()).data.session
-      if (session) { const { data: saved } = await supabase.from('app_state').select('routines,sessions').eq('user_id', session.user.id).maybeSingle(); if (saved?.routines?.length) setRoutines(saved.routines); if (saved?.sessions?.length) setSessions(saved.sessions) }
+      if (session) { const { data: saved } = await supabase.from('app_state').select('routines,sessions,exercises,active_workout').eq('user_id', session.user.id).maybeSingle(); const catalog = saved?.exercises?.length ? saved.exercises : exercises; if (saved?.exercises?.length) setExercises(catalog); if (saved?.routines?.length) setRoutines(mapRoutineExercises(saved.routines, catalog)); if (saved?.sessions?.length) setSessions(mapSessionExercises(saved.sessions, catalog)); if (!draft && saved?.active_workout) { setDraft(saved.active_workout); localStorage.setItem('rw-active-workout', JSON.stringify(saved.active_workout)) } }
       setReady(true)
     })
   }, [])
-  useEffect(() => { if (!ready) return; localStorage.setItem('rw-routines', JSON.stringify(routines)); localStorage.setItem('rw-sessions', JSON.stringify(sessions)); supabase?.from('app_state').upsert({ routines, sessions, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }) }, [routines, sessions, ready])
+  useEffect(() => { if (!ready) return; localStorage.setItem('rw-exercises', JSON.stringify(exercises)); localStorage.setItem('rw-routines', JSON.stringify(routines)); localStorage.setItem('rw-sessions', JSON.stringify(sessions)); supabase?.from('app_state').upsert({ exercises, routines, sessions, active_workout: draft, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }) }, [exercises, routines, sessions, draft, ready])
+  useEffect(() => { if (!ready || !supabase || !exercises.length) return; supabase.from('exercises').upsert(exercises.map(exercise => ({ id: exercise.id, name: exercise.name, normalized_name: normalizedName(exercise.name), muscle_group: exercise.muscleGroup, is_custom: exercise.custom })), { onConflict: 'user_id,id' }) }, [exercises, ready])
   const saveRoutine = routine => { setRoutines(items => items.some(item => item.id === routine.id) ? items.map(item => item.id === routine.id ? routine : item) : [...items, routine]); setEditor(null) }
+  const createCustomExercise = name => { const cleanName = name.trim(); const existing = exercises.find(item => normalizedName(item.name) === normalizedName(cleanName)); if (existing) return existing; const exercise = { id: uid(), name: cleanName, muscleGroup: 'Custom', custom: true }; setExercises(items => [...items, exercise]); return exercise }
+  const backupToSupabase = async () => {
+    if (!supabase) throw new Error('Supabase is not configured in this app yet.')
+    let { data: { session } } = await supabase.auth.getSession()
+    if (!session) {
+      const result = await supabase.auth.signInAnonymously()
+      if (result.error) throw new Error('Enable Anonymous sign-ins in Supabase Authentication → Providers, then try again.')
+      session = result.data.session
+    }
+    const state = { user_id: session.user.id, exercises, routines, sessions, active_workout: draft, updated_at: new Date().toISOString() }
+    const { error: stateError } = await supabase.from('app_state').upsert(state, { onConflict: 'user_id' })
+    if (stateError) throw stateError
+    if (exercises.length) {
+      const { error: catalogError } = await supabase.from('exercises').upsert(exercises.map(exercise => ({ user_id: session.user.id, id: exercise.id, name: exercise.name, normalized_name: normalizedName(exercise.name), muscle_group: exercise.muscleGroup, is_custom: exercise.custom })), { onConflict: 'user_id,id' })
+      if (catalogError) throw catalogError
+    }
+    return { routines: routines.length, workouts: sessions.length, exercises: exercises.length, hasDraft: Boolean(draft) }
+  }
   const persistDraft = useCallback(workout => { setDraft(workout); localStorage.setItem('rw-active-workout', JSON.stringify(workout)) }, [])
   const startWorkout = routine => { const workout = makeSession(routine); persistDraft(workout); setActive(workout) }
   const discardDraft = () => { setDraft(null); setActive(null); localStorage.removeItem('rw-active-workout') }
   const finishWorkout = workout => { setSessions(list => list.some(item => item.id === workout.id) ? list.map(item => item.id === workout.id ? workout : item) : [workout, ...list]); discardDraft() }
-  if (editor) return <RoutineEditor initial={editor === 'new' ? null : editor} onSave={saveRoutine} onClose={() => setEditor(null)}/>
+  if (editor) return <RoutineEditor initial={editor === 'new' ? null : editor} exercises={exercises} onCreateExercise={createCustomExercise} onSave={saveRoutine} onClose={() => setEditor(null)}/>
+  if (backupOpen) return <CloudBackup routines={routines} sessions={sessions} exercises={exercises} draft={draft} onBack={() => setBackupOpen(false)} onBackup={backupToSupabase}/>
   if (active) return <LiveWorkout session={active} sessions={sessions} onSave={finishWorkout} onDraftChange={persistDraft} onClose={discardDraft}/>
-  return <ConfirmGuard><Shell tab={tab} setTab={setTab}>{tab === 'routines' && <Routines routines={routines} sessions={sessions} draft={draft} onResume={() => setActive(draft)} onStart={startWorkout} onEdit={setEditor} onDelete={id => setRoutines(items => items.filter(item => item.id !== id))}/>} {tab === 'history' && <SessionHistory sessions={sessions} onOpen={setActive} onDelete={id => setSessions(items => items.filter(item => item.id !== id))}/>} {tab === 'progress' && <Progress sessions={sessions}/>}</Shell></ConfirmGuard>
+  return <ConfirmGuard><Shell tab={tab} setTab={setTab} onOpenBackup={() => setBackupOpen(true)}>{tab === 'routines' && <Routines routines={routines} sessions={sessions} draft={draft} onResume={() => setActive(draft)} onStart={startWorkout} onEdit={setEditor} onDelete={id => setRoutines(items => items.filter(item => item.id !== id))}/>} {tab === 'history' && <SessionHistory sessions={sessions} onOpen={setActive} onDelete={id => setSessions(items => items.filter(item => item.id !== id))}/>} {tab === 'progress' && <Progress sessions={sessions}/>}</Shell></ConfirmGuard>
 }
 
 function ConfirmGuard({ children }) {
@@ -97,15 +131,39 @@ function ConfirmGuard({ children }) {
   return <div>{children}{pending && <div className="modal-scrim" role="presentation"><section className="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title"><div className="modal-icon"><Trash2 size={22}/></div><h2 id="confirm-title">{pending.title}</h2><p>{pending.message}</p><div><button className="modal-cancel" onClick={() => setPending(null)}>Keep it</button><button className="modal-delete" onClick={approve}>{pending.confirm}</button></div></section></div>}</div>
 }
 
-function Shell({ children, tab, setTab }) { const items = [['routines', CalendarDays, 'Routines'], ['history', History, 'History'], ['progress', BarChart3, 'Progress']]; return <div className="tracker"><header><div className="logo"><Dumbbell size={18}/> repwise</div><span className="cloud">Personal tracker</span></header><main><AnimatePresence mode="wait" initial={false}><motion.div className="screen" key={tab} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}>{children}</motion.div></AnimatePresence></main><nav>{items.map(([id, Icon, label]) => <button className={tab === id ? 'active' : ''} onClick={() => setTab(id)} key={id}><Icon size={20}/><span>{label}</span></button>)}</nav></div> }
+function Shell({ children, tab, setTab, onOpenBackup }) { const items = [['routines', CalendarDays, 'Routines'], ['history', History, 'History'], ['progress', BarChart3, 'Progress']]; return <div className="tracker"><header><div className="logo"><Dumbbell size={18}/> repwise</div><button className="cloud" onClick={onOpenBackup}><CloudUpload size={15}/> Back up</button></header><main><AnimatePresence mode="wait" initial={false}><motion.div className="screen" key={tab} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}>{children}</motion.div></AnimatePresence></main><nav>{items.map(([id, Icon, label]) => <button className={tab === id ? 'active' : ''} onClick={() => setTab(id)} key={id}><Icon size={20}/><span>{label}</span></button>)}</nav></div> }
+
+function CloudBackup({ routines, sessions, exercises, draft, onBack, onBackup }) {
+  const [confirming, setConfirming] = useState(false)
+  const [status, setStatus] = useState('idle')
+  const [error, setError] = useState('')
+  const [result, setResult] = useState(null)
+  const runBackup = async () => {
+    setStatus('saving'); setError('')
+    try { setResult(await onBackup()); setStatus('done') } catch (reason) { setError(reason.message || 'Your backup could not be completed.'); setStatus('error') }
+  }
+  return <div className="backup-page"><button className="back" onClick={onBack}><ChevronLeft/> Back</button><div className="backup-hero"><div className="backup-icon"><CloudUpload size={28}/></div><p>DEVICE BACKUP</p><h1>Copy your local data to Supabase.</h1><span>Your workouts stay on this phone while a cloud copy is created.</span></div><section className="backup-summary"><div><Database size={18}/><span><b>{routines.length}</b> routines</span></div><div><History size={18}/><span><b>{sessions.length}</b> completed workouts</span></div><div><Dumbbell size={18}/><span><b>{exercises.length}</b> exercises</span></div>{draft && <div><Clock3 size={18}/><span><b>1</b> active workout</span></div>}</section>{status === 'done' ? <section className="backup-success"><ShieldCheck size={24}/><div><b>Backup complete</b><p>{result.workouts} workouts and {result.exercises} exercises were copied to Supabase. Your phone data was not removed.</p></div></section> : <><section className="backup-note"><b>Before you continue</b><p>This copies this device’s local data to your Supabase record and replaces any cloud copy for this anonymous device. Nothing is deleted from your phone.</p><p>Anonymous access is device-specific. For true recovery on another phone or after clearing browser data, the app will need a personal sign-in or recovery-code feature.</p></section>{confirming ? <section className="backup-confirm"><b>Ready to create the cloud backup?</b><p>Check that you have run the Supabase migration and enabled Anonymous sign-ins.</p><div><button className="modal-cancel" onClick={() => setConfirming(false)}>Not yet</button><button className="create" disabled={status === 'saving'} onClick={runBackup}>{status === 'saving' ? 'Backing up…' : 'Back up now'}</button></div>{error && <p className="backup-error">{error}</p>}</section> : <button className="create bottom" onClick={() => setConfirming(true)}><CloudUpload size={18}/> Back up local data</button>}</>}</div>
+}
 
 function Routines({ routines, sessions, draft, onResume, onStart, onEdit, onDelete }) {
   return <><div className="page-head"><div><p>YOUR PROGRAM</p><h1>Routines</h1><span>Build once. Log whenever.</span></div><button className="round" onClick={() => onEdit('new')}><Plus/></button></div>{draft && <section className="resume-card"><div><small>WORKOUT IN PROGRESS</small><h2>{draft.name}</h2><p>{draft.sets.filter(set => set.done).length}/{draft.sets.length} sets completed · Started {fmtDate(draft.startedAt)}</p></div><button className="resume-button" onClick={onResume}><Play size={17} fill="currentColor"/> Resume workout</button></section>}<button className="create" onClick={() => onEdit('new')}><Plus size={18}/> Create routine</button><div className="stack">{routines.map(routine => <article className="routine-card" key={routine.id}><div className="routine-card__top"><div><small>{routine.day}</small><h2>{routine.name}</h2><p>{routine.exercises.length} exercises · {routine.exercises.reduce((sum, ex) => sum + Number(ex.sets), 0)} working sets</p></div><div className="card-actions"><button onClick={() => onEdit(routine)}>Edit</button><button className="danger" onClick={() => onDelete(routine.id)}><Trash2 size={16}/></button></div></div>{lastRoutineSession(sessions, routine.id) && <div className="last"><Clock3 size={14}/> Last: {fmtDate(lastRoutineSession(sessions, routine.id).completedAt)}</div>}<button className="primary" onClick={() => onStart(routine)}><Play size={17} fill="currentColor"/> Start workout</button></article>)}</div></>
 }
 
-function RoutineEditor({ initial, onSave, onClose }) { const [routine, setRoutine] = useState(() => initial ? structuredClone(initial) : { id: uid(), name: '', day: 'Any day', exercises: [{ id: uid(), name: '', sets: 3, reps: 8, weight: 0 }] }); const update = (index, key, value) => setRoutine(r => ({ ...r, exercises: r.exercises.map((exercise, i) => i === index ? { ...exercise, [key]: ['sets', 'reps', 'weight'].includes(key) ? Number(value) : value } : exercise) })); const valid = routine.name && routine.exercises.every(ex => ex.name); return <div className="form-page"><button className="back" onClick={onClose}><ChevronLeft/> Routines</button><h1>{initial ? 'Edit routine' : 'Create routine'}</h1><p>Set the plan you want to repeat each week.</p><label>ROUTINE NAME<input value={routine.name} placeholder="e.g. Upper Body" onChange={e => setRoutine(r => ({ ...r, name: e.target.value }))}/></label><label>DAY<select value={routine.day} onChange={e => setRoutine(r => ({ ...r, day: e.target.value }))}>{['Any day', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(day => <option key={day}>{day}</option>)}</select></label><h2>Exercises</h2>{routine.exercises.map((exercise, index) => <section className="exercise-form" key={exercise.id}><div><b>Exercise {index + 1}</b>{routine.exercises.length > 1 && <button className="danger plain" onClick={() => setRoutine(r => ({ ...r, exercises: r.exercises.filter((_, i) => i !== index) }))}><Trash2 size={17}/></button>}</div><input value={exercise.name} placeholder="Exercise name" onChange={e => update(index, 'name', e.target.value)}/><div className="fields"><label>SETS<input type="number" value={exercise.sets} onChange={e => update(index, 'sets', e.target.value)}/></label><label>REPS<input type="number" value={exercise.reps} onChange={e => update(index, 'reps', e.target.value)}/></label><label>KG<input type="number" value={exercise.weight} onChange={e => update(index, 'weight', e.target.value)}/></label></div></section>)}<button className="outline" onClick={() => setRoutine(r => ({ ...r, exercises: [...r.exercises, { id: uid(), name: '', sets: 3, reps: 8, weight: 0 }] }))}><Plus size={17}/> Add exercise</button><button disabled={!valid} className="create bottom" onClick={() => onSave(routine)}><Check size={18}/> Save routine</button></div> }
+function RoutineEditor({ initial, exercises, onCreateExercise, onSave, onClose }) {
+  const [routine, setRoutine] = useState(() => initial ? { ...structuredClone(initial), exercises: initial.exercises.map(exercise => ({ ...exercise, exerciseId: exercise.exerciseId || exercise.id })) } : { id: uid(), name: '', day: 'Any day', exercises: [{ id: uid(), exerciseId: '', name: '', sets: 3, reps: 8, weight: 0 }] })
+  const update = (index, key, value) => setRoutine(current => ({ ...current, exercises: current.exercises.map((exercise, i) => i === index ? { ...exercise, [key]: ['sets', 'reps', 'weight'].includes(key) ? Number(value) : value } : exercise) }))
+  const selectExercise = (index, exercise) => { update(index, 'exerciseId', exercise.id); update(index, 'name', exercise.name) }
+  const valid = routine.name && routine.exercises.every(exercise => exercise.exerciseId && exercise.name)
+  return <div className="form-page"><button className="back" onClick={onClose}><ChevronLeft/> Routines</button><h1>{initial ? 'Edit routine' : 'Create routine'}</h1><p>Choose from your exercise catalog or add a new custom exercise.</p><label>ROUTINE NAME<input value={routine.name} placeholder="e.g. Upper Body" onChange={event => setRoutine(current => ({ ...current, name: event.target.value }))}/></label><label>DAY<select value={routine.day} onChange={event => setRoutine(current => ({ ...current, day: event.target.value }))}>{['Any day', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(day => <option key={day}>{day}</option>)}</select></label><h2>Exercises</h2>{routine.exercises.map((exercise, index) => <ExercisePicker key={exercise.id} exercise={exercise} index={index} catalog={exercises} onSelect={selectExercise} onCreate={onCreateExercise} onUpdate={update} onRemove={() => setRoutine(current => ({ ...current, exercises: current.exercises.filter((_, i) => i !== index) }))} canRemove={routine.exercises.length > 1}/>) }<button className="outline" onClick={() => setRoutine(current => ({ ...current, exercises: [...current.exercises, { id: uid(), exerciseId: '', name: '', sets: 3, reps: 8, weight: 0 }] }))}><Plus size={17}/> Add exercise</button><button disabled={!valid} className="create bottom" onClick={() => onSave(routine)}><Check size={18}/> Save routine</button></div>
+}
 
-function makeSession(routine) { return { id: uid(), routineId: routine.id, name: routine.name, startedAt: new Date().toISOString(), completedAt: null, notes: '', sets: routine.exercises.flatMap(exercise => Array.from({ length: exercise.sets }, (_, index) => ({ id: uid(), exerciseId: exercise.id, exercise: exercise.name, set: index + 1, weight: exercise.weight, reps: exercise.reps, done: false }))) } }
+function ExercisePicker({ exercise, index, catalog, onSelect, onCreate, onUpdate, onRemove, canRemove }) {
+  const [customName, setCustomName] = useState('')
+  const addCustom = () => { if (!customName.trim()) return; const created = onCreate(customName); onSelect(index, created); setCustomName('') }
+  return <section className="exercise-form"><div><b>Exercise {index + 1}</b>{canRemove && <button className="danger plain" onClick={onRemove}><Trash2 size={17}/></button>}</div><label className="exercise-label">EXERCISE<select value={exercise.exerciseId || ''} onChange={event => { const selected = catalog.find(item => item.id === event.target.value); if (selected) onSelect(index, selected) }}><option value="">Select an exercise</option>{catalog.map(item => <option value={item.id} key={item.id}>{item.name}{item.custom ? ' · custom' : ''}</option>)}</select></label><div className="custom-exercise"><input value={customName} placeholder="New custom exercise" onChange={event => setCustomName(event.target.value)}/><button type="button" onClick={addCustom} disabled={!customName.trim()}>Add</button></div><div className="fields"><label>SETS<input type="number" value={exercise.sets} onChange={event => onUpdate(index, 'sets', event.target.value)}/></label><label>REPS<input type="number" value={exercise.reps} onChange={event => onUpdate(index, 'reps', event.target.value)}/></label><label>KG<input type="number" value={exercise.weight} onChange={event => onUpdate(index, 'weight', event.target.value)}/></label></div></section>
+}
+
+function makeSession(routine) { return { id: uid(), routineId: routine.id, name: routine.name, startedAt: new Date().toISOString(), completedAt: null, notes: '', sets: routine.exercises.flatMap(exercise => Array.from({ length: exercise.sets }, (_, index) => ({ id: uid(), exerciseId: exercise.exerciseId || exercise.id, exercise: exercise.name, set: index + 1, weight: exercise.weight, reps: exercise.reps, done: false }))) } }
 
 function LiveWorkout({ session: initial, sessions, onSave, onDraftChange, onClose }) {
   const [session, setSession] = useState(initial)
